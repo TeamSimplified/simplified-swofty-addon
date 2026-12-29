@@ -173,6 +173,22 @@ pub fn settle(edits: &Edits, cat: &Catalog) -> (Edits, Vec<Moved>) {
     (out, moved)
 }
 
+/// Forgets the numbers typed on seats that are no longer filled. A seat on a grid this
+/// profile doesn't have keeps its own.
+pub fn drop_stand_in_numbers(edits: &mut Edits, cat: &Catalog) {
+    let filled: HashSet<String> = settle(edits, cat)
+        .1
+        .into_iter()
+        .filter(|m| m.into.is_some())
+        .map(|m| m.key)
+        .collect();
+    for (key, e) in &mut edits.seats {
+        if !filled.contains(key) && cat.seat(key).is_some() {
+            e.stand_in_number = None;
+        }
+    }
+}
+
 /// A pick of the player's that was removed for a newer one in the other series.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Removed {

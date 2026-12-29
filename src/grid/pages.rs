@@ -1823,7 +1823,7 @@ fn removed_text(cat: &Catalog, edits: &Edits, r: &Removed) -> String {
         .get(&r.driver)
         .map_or_else(|| r.driver.clone(), |d| full_name(edits, d));
     let title = grid.map_or(r.grid.as_str(), |g| g.title.as_str());
-    format!("Your pick of {driver} for the {title} seat at {team} is removed.")
+    format!("Your pick of {driver} for the {title} seat at {team} is removed")
 }
 
 /// A notice's text with the picks an action removed from the other series.
@@ -1976,6 +1976,7 @@ fn change_line_up<R>(
             removed.extend(series::release(edits, cat, grid, &driver));
         }
     }
+    series::drop_stand_in_numbers(edits, cat);
     (out, removed)
 }
 
@@ -2008,25 +2009,34 @@ fn export_edits(cat: &Catalog, edits: &Edits, grid: &Grid, team: Option<&str>) -
         keys.extend(t.seats.iter().map(|s| (grid, s)));
     }
     let drivers: HashSet<&str> = keys.iter().map(|(_, s)| driver_in(&shown, s)).collect();
-    for m in moved.iter().filter(|m| m.into.is_some()) {
-        // The seat he leaves, or the one that put him where he is now.
-        let other = if m.grid != grid.label {
-            drivers.contains(m.out.as_str()).then_some(&m.grid)
-        } else {
-            exported.iter().any(|t| t.label == m.team).then_some(&m.from)
-        };
-        let Some(other) = other.and_then(|l| cat.grid(l)) else {
-            continue;
-        };
-        for s in other.teams.iter().flat_map(|t| &t.seats) {
-            let his = if m.grid == grid.label {
-                driver_in(&shown, s) == m.out
+    // The drivers with a move that touches what's exported; every move of theirs goes.
+    let moving: HashSet<&str> = moved
+        .iter()
+        .filter(|m| {
+            if m.grid == grid.label {
+                exported.iter().any(|t| t.label == m.team)
             } else {
-                s.key == m.key
-            };
-            if his {
-                keys.push((other, s));
+                drivers.contains(m.out.as_str())
             }
+        })
+        .map(|m| m.out.as_str())
+        .collect();
+    for m in moved
+        .iter()
+        .filter(|m| m.into.is_some() && moving.contains(m.out.as_str()))
+    {
+        // The seat he leaves, and the ones that have him in the other series.
+        for g in series::paired(&m.grid)
+            .into_iter()
+            .chain([m.grid.as_str()])
+            .filter_map(|l| cat.grid(l))
+        {
+            let his = g
+                .teams
+                .iter()
+                .flat_map(|t| &t.seats)
+                .filter(|s| s.key == m.key || (g.label != m.grid && driver_in(&shown, s) == m.out));
+            keys.extend(his.map(|s| (g, s)));
         }
     }
     let mut grids = vec![grid.clone()];
@@ -2094,6 +2104,7 @@ fn set_seat(
             e.number = (n != base).then_some(n);
         }
     }
+    series::drop_stand_in_numbers(edits, cat);
     removed
 }
 
@@ -2805,10 +2816,9 @@ fn submit(app: &mut App, host: &mut Host, s: &Value) -> Result<Value, String> {
         }
         _ => return Err(format!("unknown form {form}")),
     }
-    let text = removed.split_first().map(|(first, rest)| {
-        let text = removed_text(cat, &app.edits, first);
-        and_removed(cat, &app.edits, text.trim_end_matches('.').to_owned(), rest)
-    });
+    let text = removed
+        .split_first()
+        .map(|(first, rest)| and_removed(cat, &app.edits, removed_text(cat, &app.edits, first), rest));
     app.save()?;
     Ok(text.map_or_else(|| json!("reload"), notice))
 }
@@ -3420,6 +3430,7 @@ mod tests {
         pick(&mut edits, &cat, "f1_2026", "haas_26", 1, "bearman");
         let shown = series::settle(&edits, &cat).0;
         assert_eq!(shown.seats["hitech1"].number, None);
+        assert!(edits.seats["hitech1"].is_empty());
     }
 
     #[test]
@@ -3429,5 +3440,43 @@ mod tests {
         let mut edits = Edits::default();
         pick(&mut edits, &cat, "f1_2026", "haas_26", 1, "beganovic");
         assert_eq!(lineups(&edits, &cat)[1][0], "bearman");
+    }
+
+    #[test]
+    fn an_export_carries_every_f1_grid_a_moved_driver_leaves() {
+        let mut cat = careers();
+        let mut old = grid("f1_2025", &[("old1", "ocon"), ("old2", "bearman")]);
+        old.teams[0].label = "haas_25".into();
+        cat.grids.push(old);
+        let mut edits = Edits::default();
+        pick(&mut edits, &cat, "f2_2025", "hitech_25", 0, "bearman");
+        let shown = series::settle(&edits, &cat).0;
+        for (exported, team) in [
+            ("f1_2026", None),
+            ("f1_2025", None),
+            ("f2_2025", None),
+            ("f1_2026", Some("haas_26")),
+            ("f1_2025", Some("haas_25")),
+        ] {
+            let (only, grids) = export_edits(&cat, &edits, cat.grid(exported).unwrap(), team);
+            for key in ["haas2", "old2", "hitech1"] {
+                assert_eq!(
+                    only.seats.get(key),
+                    shown.seats.get(key),
+                    "{exported} {team:?} {key}"
+                );
+                assert!(only.seats.contains_key(key), "{exported} {team:?} {key}");
+            }
+            assert_eq!(grids.len(), 3, "{exported} {team:?}");
+        }
+    }
+
+    #[test]
+    fn two_removed_picks_read_as_two_sentences() {
+        let cat = careers();
+        let removed = [beganovic_at_haas(), beganovic_at_haas()];
+        let text = and_removed(&cat, &Edits::default(), "Done".into(), &removed);
+        assert_eq!(text.matches(". Your pick of").count(), 2);
+        assert!(!text.contains(".."));
     }
 }
