@@ -67,7 +67,10 @@ load then. It edits:
   the ones More Driver Models adds. Other addons' drivers only show where they
   already race. A driver races in one seat of a grid: the list starts with the drivers
   on it, by team, and picking one swaps the two seats. Presets and restores follow the
-  same rule. More Driver Models' drivers follow its page as it is: the ones switched
+  same rule. An F1 career also loads an F2 grid, so the rule covers both: a driver brought
+  into one series leaves his seat in the other to a driver with none there, the one he
+  replaces where that works. The editor says which seats changed, and edits saved before
+  get the same when you press Play. More Driver Models' drivers follow its page as it is: the ones switched
   off there leave the lists, without waiting for a Play. A driver another addon gives an
   older head of its own, such as Classic Seasons' `cs_jolyon_palmer`, takes More Driver
   Models' head when he's switched on there, wherever he races: his row is pointed at the

@@ -12,6 +12,7 @@ use crate::grid::host::Host;
 use crate::grid::image;
 use crate::grid::logos::{self, Library};
 use crate::grid::ops;
+use crate::grid::series::{self, Moved, base_number, put_seat};
 use crate::grid::world::{self, World};
 
 pub const SECTION: &str = "grids";
@@ -1698,6 +1699,19 @@ pub fn view(app: &mut App, host: &mut Host, section: &str) -> Value {
             .unwrap_or_default();
         app.page = Page::Grid;
     }
+    // The pages show the seats as the game gets them; the saved edits stay the player's.
+    let l = app.loaded.as_ref().expect("checked");
+    let (shown, moved) = series::settle(&app.edits, &l.catalog);
+    notices.extend(moved.iter().map(|m| {
+        json!({ "text": moved_text(&l.catalog, &shown, m), "tone": if m.into.is_some() { "muted" } else { "warn" } })
+    }));
+    let own = std::mem::replace(&mut app.edits, shown);
+    let v = pages(app, section, notices);
+    app.edits = own;
+    v
+}
+
+fn pages(app: &App, section: &str, mut notices: Vec<Value>) -> Value {
     let l = app.loaded.as_ref().expect("checked");
     let presets = edits::list_presets(&app.data_dir);
     let (_, stale) = app.edits.live(&l.catalog);
@@ -1767,6 +1781,38 @@ pub fn view(app: &mut App, host: &mut Host, section: &str) -> Value {
     v
 }
 
+/// What the other series lost for a driver an edit brought over.
+fn moved_text(cat: &Catalog, edits: &Edits, m: &Moved) -> String {
+    let title = |label: &str| {
+        cat.grid(label)
+            .map_or_else(|| label.to_owned(), |g| g.title.clone())
+    };
+    let driver = |label: &str| {
+        cat.drivers
+            .get(label)
+            .map_or_else(|| label.to_owned(), |d| full_name(edits, d))
+    };
+    let team = cat
+        .grid(&m.grid)
+        .and_then(|g| g.teams.iter().find(|t| t.label == m.team))
+        .map_or_else(|| m.team.clone(), |t| name_of(edits, t, "full"));
+    match &m.into {
+        Some(into) => format!(
+            "{} races in {}, so {} takes the {} seat at {team}.",
+            driver(&m.out),
+            title(&m.from),
+            driver(into),
+            title(&m.grid)
+        ),
+        None => format!(
+            "{} races in {} and no driver is free for the {} seat at {team}: replace the driver there, or that team joins the F1 sessions.",
+            driver(&m.out),
+            title(&m.from),
+            title(&m.grid)
+        ),
+    }
+}
+
 // ── Events ──────────────────────────────────────────────────────────────────────
 
 fn team<'a>(cat: &'a Catalog, open: &str, label: &str) -> Result<&'a Team, String> {
@@ -1800,29 +1846,6 @@ fn set_colour(edits: &mut Edits, team: &Team, field: &str, value: &str) -> Resul
         e.colours.insert(field.to_owned(), hex);
     }
     Ok(())
-}
-
-/// The number a seat has before any edit: the one on the seat, else its driver's own.
-fn base_number(cat: &Catalog, seat: &crate::grid::grids::Seat) -> i64 {
-    if (0..255).contains(&seat.car_number) {
-        seat.car_number
-    } else {
-        cat.drivers.get(&seat.driver).map_or(0, |d| d.number)
-    }
-}
-
-/// Puts a driver and a number in a seat, as edits over what the seat has.
-fn put_seat(
-    edits: &mut Edits,
-    cat: &Catalog,
-    seat: &crate::grid::grids::Seat,
-    driver: &str,
-    number: Option<i64>,
-) {
-    let base = base_number(cat, seat);
-    let e = edits.seat_mut(&seat.key);
-    e.driver = (driver != seat.driver).then(|| driver.to_owned());
-    e.number = number.filter(|n| *n > 0 && *n != base);
 }
 
 /// Every seat's driver on a grid, by seat key.
@@ -1910,6 +1933,24 @@ fn keep_unique(
             on_grid.insert(d);
         }
     }
+    release_all(edits, cat, grid, fresh);
+}
+
+/// `series::release` for the given seats of a grid, in the grid's order.
+fn release_all(edits: &mut Edits, cat: &Catalog, grid: &Grid, keys: &HashSet<String>) {
+    for seat in grid.teams.iter().flat_map(|t| &t.seats) {
+        if keys.contains(&seat.key) {
+            series::release(edits, cat, grid, &seat.key);
+        }
+    }
+}
+
+fn now_in<'a>(edits: &'a Edits, s: &'a crate::grid::grids::Seat) -> &'a str {
+    edits
+        .seats
+        .get(&s.key)
+        .and_then(|e| e.driver.as_deref())
+        .unwrap_or(&s.driver)
 }
 
 fn set_seat(
@@ -1923,16 +1964,18 @@ fn set_seat(
 ) {
     let Some(seat) = team.seats.get(i) else { return };
     if let Some(d) = driver.filter(|d| !d.is_empty()) {
-        let current = |s: &crate::grid::grids::Seat, edits: &Edits| {
-            edits
+        // What the editor shows, with the seats the other series changed.
+        let shown = series::settle(edits, cat).0;
+        let current = |s: &crate::grid::grids::Seat| {
+            shown
                 .seats
                 .get(&s.key)
                 .and_then(|e| e.driver.clone())
                 .unwrap_or_else(|| s.driver.clone())
         };
-        let here = current(seat, edits);
+        let here = current(seat);
         if here != d {
-            let here_number = seat_number(cat, edits, seat, &here);
+            let here_number = seat_number(cat, &shown, seat, &here);
             // A driver already on the grid swaps seats with the one he replaces,
             // each with the number he races with; the champion's #1 goes with him
             // by itself.
@@ -1940,15 +1983,24 @@ fn set_seat(
                 .teams
                 .iter()
                 .flat_map(|t| &t.seats)
-                .find(|s| s.key != seat.key && current(s, edits) == d)
+                .find(|s| s.key != seat.key && current(s) == d)
                 .cloned();
             let brings = match &other {
-                Some(o) => Some(seat_number(cat, edits, o, d)),
+                Some(o) => Some(seat_number(cat, &shown, o, d)),
                 None => cat.drivers.get(d).map(|x| x.number),
             };
             put_seat(edits, cat, seat, d, brings);
             if let Some(o) = other {
                 put_seat(edits, cat, &o, &here, Some(here_number));
+            }
+            series::release(edits, cat, grid, &seat.key);
+            if let Some(o) = grid
+                .teams
+                .iter()
+                .flat_map(|t| &t.seats)
+                .find(|s| s.key != seat.key && now_in(edits, s) == here)
+            {
+                series::release(edits, cat, grid, &o.key);
             }
         }
     }
@@ -2202,6 +2254,13 @@ pub fn event(app: &mut App, host: &mut Host, event: &Value) -> Result<Value, Str
                 for t in &grid.teams {
                     app.edits.reset_team(t);
                 }
+                let all = grid
+                    .teams
+                    .iter()
+                    .flat_map(|t| &t.seats)
+                    .map(|s| s.key.clone())
+                    .collect();
+                release_all(&mut app.edits, &l.catalog, &grid, &all);
                 app.save()?;
                 return Ok(notice(format!("{} is back to default", grid.title)));
             }
@@ -2677,6 +2736,7 @@ fn export(
         name.trim().to_owned()
     };
     let id = format!("gridedit.{}", edits::slug(&name).replace('-', "_"));
+    let (shown, moved) = series::settle(&app.edits, &l.catalog);
     // Only this grid's edits go in, or the one team's.
     let mut only = Edits {
         schema_version: 1,
@@ -2690,14 +2750,46 @@ fn export(
             if let Some(e) = app.edits.seats.get(&s.key) {
                 only.seats.insert(s.key.clone(), e.clone());
             }
-            let driver = seat_view(&l.catalog, &app.edits, grid, s).label;
+            let driver = seat_view(&l.catalog, &shown, grid, s).label;
             if let Some(e) = app.edits.drivers.get(&driver) {
                 only.drivers.insert(driver, e.clone());
             }
         }
     }
+    // With them goes what their drivers leave in the other series.
+    let mut grids = vec![grid.clone()];
+    for m in &moved {
+        let exported = grid
+            .teams
+            .iter()
+            .filter(|t| team.is_none_or(|x| t.label == x))
+            .flat_map(|t| &t.seats)
+            .any(|s| seat_view(&l.catalog, &shown, grid, s).label == m.out);
+        if m.from != grid.label || !exported {
+            continue;
+        }
+        if let Some(e) = shown.seats.get(&m.key) {
+            only.seats.insert(m.key.clone(), e.clone());
+        }
+        if grids.iter().all(|g| g.label != m.grid)
+            && let Some(g) = l.catalog.grid(&m.grid)
+        {
+            grids.push(g.clone());
+        }
+    }
+    // A seat of this grid that the other series' edits changed goes in as shown.
+    for s in grid
+        .teams
+        .iter()
+        .filter(|t| team.is_none_or(|x| t.label == x))
+        .flat_map(|t| &t.seats)
+    {
+        if let Some(e) = shown.seats.get(&s.key) {
+            only.seats.insert(s.key.clone(), e.clone());
+        }
+    }
     let one = Catalog {
-        grids: vec![grid.clone()],
+        grids,
         // An exported addon only names the game's own looks presets: an addon's could
         // be missing where it's turned on.
         drivers: l
@@ -2754,6 +2846,7 @@ pub fn build(app: &mut App, host: &mut Host, params: &Value) -> Value {
             app.error.clone().unwrap_or_default())] });
     };
     let (live, _) = app.edits.live(&l.catalog);
+    let (live, moved) = series::settle(&live, &l.catalog);
     // The files go in the editor's cache folder, named from the launcher's cache root,
     // where the ops' sources are read from.
     let root = app.cache_root.clone();
@@ -2773,6 +2866,13 @@ pub fn build(app: &mut App, host: &mut Host, params: &Value) -> Value {
         true,
     );
     ops::newer_heads(&l.catalog, &l.world, &mut out);
+    for m in &moved {
+        let text = moved_text(&l.catalog, &live, m);
+        match m.into {
+            Some(_) => out.lines.push(text),
+            None => out.warnings.push(text),
+        }
+    }
     if let Some(game) = app.game_dir.as_deref() {
         let (ops, warnings) = emblems::ops(
             &live,
@@ -3021,5 +3121,122 @@ mod tests {
         assert_eq!(edits.seats["p/2"].driver.as_deref(), Some("nico_rosberg"));
         let view = seat_view(&cat, &edits, g, &t.seats[1]);
         assert_eq!(view.driver.unwrap().number, 23);
+    }
+
+    /// Haas and Alpine in F1 2026, and the F2 grid its careers load with them.
+    fn careers() -> Catalog {
+        let two = |label: &str, a: (&str, [(&str, &str); 2]), b: (&str, [(&str, &str); 2])| {
+            let mut g = grid(label, &a.1);
+            g.teams[0].label = a.0.into();
+            let mut other = grid(label, &b.1);
+            other.teams[0].label = b.0.into();
+            g.teams.append(&mut other.teams);
+            g
+        };
+        let mut cat = catalog();
+        cat.grids = vec![
+            two(
+                "f1_2026",
+                ("haas_26", [("haas1", "ocon"), ("haas2", "bearman")]),
+                ("alpine_26", [("alpine1", "gasly"), ("alpine2", "colapinto")]),
+            ),
+            two(
+                "f2_2025",
+                ("hitech_25", [("hitech1", "beganovic"), ("hitech2", "browning")]),
+                ("rodin_25", [("rodin1", "dunne"), ("rodin2", "stanek")]),
+            ),
+        ];
+        let labels: Vec<String> = cat
+            .grids
+            .iter()
+            .flat_map(|g| &g.teams)
+            .flat_map(|t| &t.seats)
+            .map(|s| s.driver.clone())
+            .collect();
+        for (n, label) in (2..).zip(labels) {
+            cat.drivers
+                .insert(label.clone(), driver(&label, "", &label, n, None));
+        }
+        cat
+    }
+
+    fn pick(edits: &mut Edits, cat: &Catalog, grid: &str, team: &str, i: usize, driver: &str) {
+        let g = cat.grid(grid).unwrap();
+        let t = g.teams.iter().find(|t| t.label == team).unwrap();
+        set_seat(edits, cat, g, t, i, Some(driver), None);
+    }
+
+    /// The F1 and F2 drivers as the game gets them, seat by seat.
+    fn lineups(edits: &Edits, cat: &Catalog) -> [Vec<String>; 2] {
+        let shown = series::settle(edits, cat).0;
+        ["f1_2026", "f2_2025"].map(|l| {
+            drivers_now(&shown, cat.grid(l).unwrap())
+                .into_iter()
+                .map(|(_, d)| d)
+                .collect()
+        })
+    }
+
+    #[test]
+    fn a_driver_moved_into_f1_leaves_his_f2_seat_to_the_one_he_replaces() {
+        let cat = careers();
+        let mut edits = Edits::default();
+        pick(&mut edits, &cat, "f1_2026", "haas_26", 1, "beganovic");
+        pick(&mut edits, &cat, "f1_2026", "alpine_26", 1, "dunne");
+        let [f1, f2] = lineups(&edits, &cat);
+        assert_eq!(f1, ["ocon", "beganovic", "gasly", "dunne"]);
+        assert_eq!(f2, ["bearman", "browning", "colapinto", "stanek"]);
+        // Putting the F1 seat back puts the F2 one back.
+        pick(&mut edits, &cat, "f1_2026", "haas_26", 1, "bearman");
+        let [f1, f2] = lineups(&edits, &cat);
+        assert_eq!(f1, ["ocon", "bearman", "gasly", "dunne"]);
+        assert_eq!(f2, ["beganovic", "browning", "colapinto", "stanek"]);
+    }
+
+    #[test]
+    fn edits_saved_with_a_driver_in_both_series_are_settled() {
+        let cat = careers();
+        let mut edits = Edits::default();
+        edits.seat_mut("haas2").driver = Some("beganovic".into());
+        edits.seat_mut("alpine2").driver = Some("dunne".into());
+        let (out, moved) = series::settle(&edits, &cat);
+        assert_eq!(out.seats["hitech1"].driver.as_deref(), Some("bearman"));
+        assert_eq!(out.seats["rodin1"].driver.as_deref(), Some("colapinto"));
+        assert_eq!(moved.len(), 2);
+        assert!(series::settle(&out, &cat).1.is_empty());
+    }
+
+    #[test]
+    fn a_driver_moved_into_f2_leaves_his_f1_seat() {
+        let cat = careers();
+        let mut edits = Edits::default();
+        pick(&mut edits, &cat, "f2_2025", "hitech_25", 0, "bearman");
+        let [f1, f2] = lineups(&edits, &cat);
+        assert_eq!(f1, ["ocon", "beganovic", "gasly", "colapinto"]);
+        assert_eq!(f2, ["bearman", "browning", "dunne", "stanek"]);
+    }
+
+    #[test]
+    fn taking_a_driver_back_to_f2_gives_the_f1_seat_back() {
+        let cat = careers();
+        let mut edits = Edits::default();
+        pick(&mut edits, &cat, "f1_2026", "haas_26", 1, "beganovic");
+        pick(&mut edits, &cat, "f2_2025", "hitech_25", 0, "beganovic");
+        let [f1, f2] = lineups(&edits, &cat);
+        assert_eq!(f1, ["ocon", "bearman", "gasly", "colapinto"]);
+        assert_eq!(f2, ["beganovic", "browning", "dunne", "stanek"]);
+    }
+
+    #[test]
+    fn swaps_on_either_grid_leave_nobody_in_both() {
+        let cat = careers();
+        let mut edits = Edits::default();
+        pick(&mut edits, &cat, "f1_2026", "haas_26", 1, "beganovic");
+        pick(&mut edits, &cat, "f1_2026", "alpine_26", 1, "dunne");
+        pick(&mut edits, &cat, "f1_2026", "haas_26", 0, "dunne");
+        pick(&mut edits, &cat, "f2_2025", "rodin_25", 0, "browning");
+        let [f1, f2] = lineups(&edits, &cat);
+        assert_eq!(f1, ["dunne", "beganovic", "gasly", "ocon"]);
+        assert_eq!(f2, ["colapinto", "bearman", "browning", "stanek"]);
     }
 }
