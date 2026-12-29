@@ -15,6 +15,7 @@ pub mod logos;
 pub mod ops;
 pub mod pages;
 pub mod readlog;
+pub mod series;
 pub mod world;
 
 use std::path::Path;
