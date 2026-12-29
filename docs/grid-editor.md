@@ -70,7 +70,10 @@ load then. It edits:
   same rule. An F1 career also loads an F2 grid, so the rule covers both: a driver brought
   into one series leaves his seat in the other to a driver with none there, the one he
   replaces where that works. The editor says which seats changed, and edits saved before
-  get the same when you press Play. More Driver Models' drivers follow its page as it is: the ones switched
+  get the same when you press Play. A pick that goes against an earlier one of yours in
+  the other series removes it, and the editor says so. The SWOFTY season grids aren't
+  paired: a driver moved on one of them stays on every other grid he is on.
+  More Driver Models' drivers follow its page as it is: the ones switched
   off there leave the lists, without waiting for a Play. A driver another addon gives an
   older head of its own, such as Classic Seasons' `cs_jolyon_palmer`, takes More Driver
   Models' head when he's switched on there, wherever he races: his row is pointed at the

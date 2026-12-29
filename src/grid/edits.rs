@@ -96,11 +96,15 @@ pub struct SeatEdit {
     pub driver: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<i64>,
+    /// A number typed on the seat while another series' edits had filled it, kept apart
+    /// so the seat's own driver doesn't get it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stand_in_number: Option<i64>,
 }
 
 impl SeatEdit {
     pub fn is_empty(&self) -> bool {
-        self.driver.is_none() && self.number.is_none()
+        self.driver.is_none() && self.number.is_none() && self.stand_in_number.is_none()
     }
 }
 

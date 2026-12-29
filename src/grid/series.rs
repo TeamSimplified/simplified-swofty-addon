@@ -57,9 +57,11 @@ pub fn put_seat(edits: &mut Edits, cat: &Catalog, seat: &Seat, driver: &str, num
     let e = edits.seat_mut(&seat.key);
     e.driver = (driver != seat.driver).then(|| driver.to_owned());
     e.number = number.filter(|n| *n > 0 && *n != base);
+    e.stand_in_number = None;
 }
 
-fn now<'a>(edits: &'a Edits, seat: &'a Seat) -> &'a str {
+/// The driver a seat has under these edits.
+pub fn driver_in<'a>(edits: &'a Edits, seat: &'a Seat) -> &'a str {
     edits
         .seats
         .get(&seat.key)
@@ -80,54 +82,49 @@ fn brought<'a>(cat: &Catalog, edits: &'a Edits, grid: &Grid, seat: &Seat) -> Opt
 }
 
 /// A driver for a seat of `grid` who is on neither it nor a grid paired with it: one of
-/// `preferred`, else one from another F2 grid, else any of the game's own.
+/// `preferred`, who are the seats' own and may have a generic face, else one from
+/// another F2 grid, else any of the game's own.
 fn stand_in(cat: &Catalog, edits: &Edits, grid: &Grid, preferred: &[&str]) -> Option<String> {
     let taken: HashSet<&str> = paired(&grid.label)
         .into_iter()
         .filter_map(|l| cat.grid(l))
         .chain([grid])
         .flat_map(seats)
-        .map(|s| now(edits, s))
+        .map(|s| driver_in(edits, s))
         .collect();
-    let free = |label: &str| !taken.contains(label) && cat.drivers.get(label).is_some_and(|d| d.has_model);
+    let free = |label: &str| !taken.contains(label) && cat.drivers.contains_key(label);
+    let modelled = |label: &str| free(label) && cat.drivers.get(label).is_some_and(|d| d.has_model);
     preferred
         .iter()
         .copied()
-        .chain(
+        .find(|l| free(l))
+        .or_else(|| {
             cat.grids
                 .iter()
                 .filter(|g| g.label.starts_with("f2_"))
                 .flat_map(seats)
-                .map(|s| s.driver.as_str()),
-        )
-        .find(|l| free(l))
+                .map(|s| s.driver.as_str())
+                .find(|l| modelled(l))
+        })
         .map(str::to_owned)
         .or_else(|| {
             cat.drivers
                 .values()
-                .find(|d| d.origin.is_none() && free(&d.label))
+                .find(|d| d.origin.is_none() && modelled(&d.label))
                 .map(|d| d.label.clone())
         })
 }
 
 /// Takes `driver`, brought into `seat` of `from`, out of the grids paired with it.
-/// `only` narrows which of their seats may be given away.
-fn take_out(
-    out: &mut Edits,
-    cat: &Catalog,
-    from: &Grid,
-    seat: &Seat,
-    driver: &str,
-    only: impl Fn(&Grid, &Seat) -> bool,
-    moved: &mut Vec<Moved>,
-) {
+fn take_out(out: &mut Edits, cat: &Catalog, from: &Grid, seat: &Seat, driver: &str, moved: &mut Vec<Moved>) {
     for grid in paired(&from.label).into_iter().filter_map(|l| cat.grid(l)) {
         for team in &grid.teams {
             for other in &team.seats {
-                if now(out, other) != driver || !only(grid, other) {
+                if driver_in(out, other) != driver {
                     continue;
                 }
                 // Back to the seat's own driver, else the one he replaces.
+                let typed = out.seats.get(&other.key).and_then(|e| e.stand_in_number);
                 let into = stand_in(cat, out, grid, &[&other.driver, &seat.driver]);
                 if let Some(d) = &into {
                     let number = cat.drivers.get(d).map(|x| x.number);
@@ -138,6 +135,9 @@ fn take_out(
                         d,
                         (*d != other.driver).then_some(number).flatten(),
                     );
+                    if typed.is_some() {
+                        out.seat_mut(&other.key).number = typed;
+                    }
                 }
                 moved.push(Moved {
                     from: from.label.clone(),
@@ -161,29 +161,58 @@ pub fn settle(edits: &Edits, cat: &Catalog) -> (Edits, Vec<Moved>) {
     for grid in ORDER.iter().filter_map(|l| cat.grid(l)) {
         for seat in seats(grid) {
             if let Some(driver) = brought(cat, edits, grid, seat)
-                && now(&out, seat) == driver
+                && driver_in(&out, seat) == driver
             {
-                take_out(&mut out, cat, grid, seat, driver, |_, _| true, &mut moved);
+                take_out(&mut out, cat, grid, seat, driver, &mut moved);
             }
         }
+    }
+    for e in out.seats.values_mut() {
+        e.stand_in_number = None;
     }
     (out, moved)
 }
 
-/// After the player picks or restores a seat's driver, takes that driver out of the
-/// paired seats whose edits would win him back. A driver the game has on both grids
-/// stays on both. A driver brought into F1 is left to `settle`, so that restoring the F1
-/// seat undoes the F2 change too.
-pub fn release(edits: &mut Edits, cat: &Catalog, grid: &Grid, key: &str) {
-    let Some(seat) = seats(grid).find(|s| s.key == key) else {
-        return;
-    };
-    let driver = now(edits, seat).to_owned();
-    let stock_here = seats(grid).any(|s| s.driver == driver);
-    if !stock_here && !grid.label.starts_with("f2_") {
-        return;
+/// A pick of the player's that was removed for a newer one in the other series.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removed {
+    pub grid: String,
+    pub team: String,
+    pub driver: String,
+}
+
+/// Removes the picks that brought `driver` into the grids paired with `grid`, before or
+/// after the player puts him on `grid`. Their seats go back to their own drivers; a seat
+/// no pick of the player's brought him into is left to `settle`.
+pub fn release(edits: &mut Edits, cat: &Catalog, grid: &Grid, driver: &str) -> Vec<Removed> {
+    let mut removed = Vec::new();
+    for other in paired(&grid.label).into_iter().filter_map(|l| cat.grid(l)) {
+        for team in &other.teams {
+            for seat in &team.seats {
+                if brought(cat, edits, other, seat) != Some(driver) {
+                    continue;
+                }
+                let e = edits.seat_mut(&seat.key);
+                e.driver = None;
+                e.number = None;
+                // A swap may have left the seat's own driver elsewhere on its grid: the
+                // seat then takes the one the swap left out.
+                let on = |edits: &Edits, d: &str, not: &str| {
+                    seats(other).any(|s| s.key != not && driver_in(edits, s) == d)
+                };
+                if on(edits, &seat.driver, &seat.key)
+                    && let Some(spare) = seats(other).map(|s| &s.driver).find(|d| !on(edits, d, &seat.key))
+                {
+                    let number = cat.drivers.get(spare).map(|d| d.number);
+                    put_seat(edits, cat, seat, spare, number);
+                }
+                removed.push(Removed {
+                    grid: other.label.clone(),
+                    team: team.label.clone(),
+                    driver: driver.to_owned(),
+                });
+            }
+        }
     }
-    let before = edits.clone();
-    let only = |g: &Grid, s: &Seat| !stock_here || brought(cat, &before, g, s).is_some();
-    take_out(edits, cat, grid, seat, &driver, only, &mut Vec::new());
+    removed
 }
