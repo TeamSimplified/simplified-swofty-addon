@@ -180,8 +180,7 @@ fn seat_ops<'a>(
             // from an addon that's off now: the seat keeps its own driver instead.
             let Some(driver) = catalog.drivers.get(label) else {
                 out.warnings.push(format!(
-                    "{}: {label} isn't in the game with this profile's addons, so the seat keeps its own driver",
-                    team
+                    "{team}: {label} isn't in the game with this profile's addons, so the seat keeps its own driver"
                 ));
                 if let Some(n) = edit.number {
                     out.ops
