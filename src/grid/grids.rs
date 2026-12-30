@@ -1,7 +1,7 @@
 // The grids as the live database has them: each entrant list's teams, their names,
 // colours and seats, and the drivers a seat can take.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::grid::db::Db;
 use crate::grid::world::{Package, RegistryDriver, World};
@@ -242,6 +242,9 @@ pub struct Catalog {
     /// The characters who can lead a team, by name.
     pub principals: Vec<Principal>,
     pub engines: Vec<Engine>,
+    /// For each F1 grid, the seats of the other lists its careers load beside it,
+    /// such as the F2 grid they start with and the reserves.
+    pub careers: BTreeMap<String, Vec<Seat>>,
 }
 
 /// A character who can be a team principal.
@@ -660,6 +663,45 @@ fn seats_of(db: &Db, list_row: &str, list: &str, pool: &HashMap<String, String>)
     out
 }
 
+/// The grids whose careers load lists of their own beside them.
+const CAREER_GRIDS: [&str; 2] = ["f1_2026", "f1_2025"];
+
+/// The seats of every list a career of `grid` loads beside it: the lists that take the
+/// grid by reference, and every list those take, without the grid's own.
+fn career_seats(
+    db: &Db,
+    lists: &HashMap<String, String>,
+    pool: &HashMap<String, String>,
+    grid: &str,
+) -> Vec<Seat> {
+    let own = |l: &str| l == grid || l.strip_prefix(grid).is_some_and(|r| r.starts_with("_with_"));
+    let refs = |row: &str| -> Vec<String> {
+        db.field(row, "entrant_list_references")
+            .split(',')
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut queue: Vec<String> = lists
+        .iter()
+        .filter(|(l, row)| !own(l) && refs(row).iter().any(|r| r == grid))
+        .map(|(l, _)| l.clone())
+        .collect();
+    let mut loaded = BTreeSet::new();
+    while let Some(label) = queue.pop() {
+        let Some(row) = lists.get(&label) else { continue };
+        if !own(&label) && loaded.insert(label) {
+            queue.extend(refs(row));
+        }
+    }
+    loaded
+        .iter()
+        .flat_map(|l| seats_of(db, &lists[l], l, pool))
+        .map(|(_, seat)| seat)
+        .collect()
+}
+
 pub fn catalog(world: &World) -> Catalog {
     let db = &world.db;
     let mut pool_driver: HashMap<String, String> = HashMap::new();
@@ -879,7 +921,12 @@ pub fn catalog(world: &World) -> Catalog {
     }
     let helmets = helmets(db, &drivers);
     let principals = principals(world, &grids);
+    let careers = CAREER_GRIDS
+        .iter()
+        .map(|l| (l.to_string(), career_seats(db, &lists, &pool_driver, l)))
+        .collect();
     Catalog {
+        careers,
         grids,
         drivers,
         nations,
@@ -1001,6 +1048,48 @@ fn helmets(db: &crate::grid::db::Db, drivers: &BTreeMap<String, Driver>) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_career_loads_every_list_beside_its_grid() {
+        let mut records = Vec::new();
+        let mut lists = HashMap::new();
+        for (i, (label, refs, drivers)) in [
+            ("f1_2026", "", &["ocon"][..]),
+            (
+                "f1_career_2026",
+                "f1_2026,f1_career_2026_reserves,career_f2_2025_for_f1_2026",
+                &[][..],
+            ),
+            ("f1_career_2026_reserves", "", &["letourneau"][..]),
+            ("career_f2_2025_for_f1_2026", "", &["beganovic"][..]),
+            ("f2_2025", "", &["browning"][..]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let row = format!("{LISTS}.entrant_list_{i}");
+            let mut put = |field: String, value: &str| {
+                records.push(swofty_formats::gvdb::Record::new(
+                    &format!("{row}.{field}"),
+                    2,
+                    value,
+                ));
+            };
+            put("entrant_list_references".into(), refs);
+            put("_entrant_instancecount_".into(), &drivers.len().to_string());
+            for (j, d) in drivers.iter().enumerate() {
+                put(format!("entrant_{j}.team"), "haas_26");
+                put(format!("entrant_{j}.driver"), d);
+            }
+            lists.insert(label.to_owned(), row.clone());
+        }
+        let db = Db::new(swofty_formats::gvdb::Gvdb { records });
+        let drivers: Vec<String> = career_seats(&db, &lists, &HashMap::new(), "f1_2026")
+            .into_iter()
+            .map(|s| s.driver)
+            .collect();
+        assert_eq!(drivers, ["beganovic", "letourneau"]);
+    }
 
     #[test]
     fn engines_carry_their_era() {

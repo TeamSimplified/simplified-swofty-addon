@@ -69,7 +69,8 @@ load then. It edits:
   on it, by team, and picking one swaps the two seats. Presets and restores follow the
   same rule. An F1 career also loads an F2 grid, so the rule covers both: a driver brought
   into one series leaves his seat in the other to a driver with none there, the one he
-  replaces where that works. The editor says which seats changed, and edits saved before
+  replaces where that works. The lists a career loads beside its F1 grid, such as the F2
+  grid it starts with, follow the same rule. The editor says which seats changed, and edits saved before
   get the same when you press Play. A pick that goes against an earlier one of yours in
   the other series removes it, and the editor says so. The SWOFTY season grids aren't
   paired: a driver moved on one of them stays on every other grid he is on.

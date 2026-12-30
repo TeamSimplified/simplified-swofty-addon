@@ -85,13 +85,19 @@ fn brought<'a>(cat: &Catalog, edits: &'a Edits, grid: &Grid, seat: &Seat) -> Opt
 /// `preferred`, who are the seats' own and may have a generic face, else one from
 /// another F2 grid, else any of the game's own.
 fn stand_in(cat: &Catalog, edits: &Edits, grid: &Grid, preferred: &[&str]) -> Option<String> {
-    let taken: HashSet<&str> = paired(&grid.label)
+    let taken = paired(&grid.label)
         .into_iter()
         .filter_map(|l| cat.grid(l))
         .chain([grid])
         .flat_map(seats)
         .map(|s| driver_in(edits, s))
         .collect();
+    free_driver(cat, &taken, preferred)
+}
+
+/// The first of `preferred` not in `taken`, else another F2 grid's driver, else any of
+/// the game's own.
+fn free_driver(cat: &Catalog, taken: &HashSet<&str>, preferred: &[&str]) -> Option<String> {
     let free = |label: &str| !taken.contains(label) && cat.drivers.contains_key(label);
     let modelled = |label: &str| free(label) && cat.drivers.get(label).is_some_and(|d| d.has_model);
     preferred
@@ -150,6 +156,52 @@ fn take_out(out: &mut Edits, cat: &Catalog, from: &Grid, seat: &Seat, driver: &s
             }
         }
     }
+}
+
+/// The seats in the lists an F1 career loads beside its grid that still name a driver
+/// brought into it: the F2 grid such a career starts with is a list of its own, which
+/// no tab shows. `edits` are settled ones. Returns them with who takes each added, the
+/// changed seats, and a warning for every seat nobody is free to take. Reserves have no
+/// car and stay as they are.
+pub fn career_moves<'a>(edits: &Edits, cat: &'a Catalog) -> (Edits, Vec<&'a Seat>, Vec<String>) {
+    let mut out = edits.clone();
+    let mut changed = Vec::new();
+    let mut warnings = Vec::new();
+    for (label, others) in &cat.careers {
+        let Some(grid) = cat.grid(label) else { continue };
+        for seat in seats(grid) {
+            let Some(driver) = brought(cat, edits, grid, seat) else {
+                continue;
+            };
+            for other in others.iter().filter(|s| !s.vehicle.is_empty()) {
+                if driver_in(&out, other) != driver {
+                    continue;
+                }
+                // Whoever took his seat on the matching F2 tab, else the one he replaces.
+                let preferred: Vec<String> = paired(label)
+                    .into_iter()
+                    .filter_map(|l| cat.grid(l))
+                    .flat_map(seats)
+                    .filter(|s| s.driver == driver)
+                    .map(|s| driver_in(&out, s).to_owned())
+                    .chain([seat.driver.clone()])
+                    .collect();
+                let preferred: Vec<&str> = preferred.iter().map(String::as_str).collect();
+                let taken = seats(grid).chain(others).map(|s| driver_in(&out, s)).collect();
+                let into = free_driver(cat, &taken, &preferred);
+                let Some(into) = into else {
+                    warnings.push(format!(
+                        "{driver} is also in a list the career loads, and no driver is free to take that seat"
+                    ));
+                    continue;
+                };
+                let number = cat.drivers.get(&into).map(|d| d.number);
+                put_seat(&mut out, cat, other, &into, number);
+                changed.push(other);
+            }
+        }
+    }
+    (out, changed, warnings)
 }
 
 /// The edits as the game gets them, with no driver brought into one series left in the
