@@ -1,7 +1,7 @@
 // The grids as the live database has them: each entrant list's teams, their names,
 // colours and seats, and the drivers a seat can take.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::grid::db::Db;
 use crate::grid::world::{Package, RegistryDriver, World};

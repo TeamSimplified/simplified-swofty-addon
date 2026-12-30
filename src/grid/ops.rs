@@ -823,7 +823,7 @@ mod tests {
         let mut edits = Edits::default();
         edits.seat_mut("l/s1").driver = Some("meinders".into());
         let mut out = Out::default();
-        seat_ops(&team, &edits, &catalog, &mut out);
+        seat_ops(&team.label, &team.seats, &edits, &catalog, &mut out);
         assert_eq!(out.ops.len(), 1);
         assert_eq!(out.ops[0]["op"], "db.set");
         assert_eq!(out.ops[0]["select"], team.seats[1].select);
