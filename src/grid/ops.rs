@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 
 use crate::grid::db::Db;
 use crate::grid::edits::{Edits, logos_dir};
-use crate::grid::grids::{Catalog, Team, VEHICLES, encode_colour, engine_alias};
+use crate::grid::grids::{Catalog, Seat, Team, VEHICLES, encode_colour, engine_alias};
 use crate::grid::logos::{self, Library, Placement};
+use crate::grid::series;
 use crate::grid::world::{Progressive, World, progressive_year};
 
 const HEAD_ROWS: &str = "entrants.animation.driver_heads";
@@ -163,8 +164,14 @@ fn engine_ops(
     }
 }
 
-fn seat_ops(team: &Team, edits: &Edits, catalog: &Catalog, out: &mut Out) {
-    for seat in &team.seats {
+fn seat_ops<'a>(
+    team: &str,
+    seats: impl IntoIterator<Item = &'a Seat>,
+    edits: &Edits,
+    catalog: &Catalog,
+    out: &mut Out,
+) {
+    for seat in seats {
         let Some(edit) = edits.seats.get(&seat.key) else {
             continue;
         };
@@ -174,7 +181,7 @@ fn seat_ops(team: &Team, edits: &Edits, catalog: &Catalog, out: &mut Out) {
             let Some(driver) = catalog.drivers.get(label) else {
                 out.warnings.push(format!(
                     "{}: {label} isn't in the game with this profile's addons, so the seat keeps its own driver",
-                    team.label
+                    team
                 ));
                 if let Some(n) = edit.number {
                     out.ops
@@ -335,9 +342,12 @@ pub fn all(
                 }
                 continue;
             }
-            seat_ops(team, edits, catalog, &mut out);
+            seat_ops(&team.label, &team.seats, edits, catalog, &mut out);
         }
     }
+    let (moved, seats, warnings) = series::career_moves(edits, catalog);
+    seat_ops("Career", seats, &moved, catalog, &mut out);
+    out.warnings.extend(warnings);
     driver_ops(catalog, edits, &mut out);
     if let Some(lib) = lib {
         let places = placements(catalog, edits, lib, data_dir);
@@ -788,6 +798,7 @@ mod tests {
             helmets: Vec::new(),
             principals: Vec::new(),
             engines: Vec::new(),
+            careers: BTreeMap::new(),
         };
         let f2 = crate::grid::grids::Driver {
             label: "meinders".into(),
@@ -942,6 +953,7 @@ mod tests {
             helmets: Vec::new(),
             principals: Vec::new(),
             engines: Vec::new(),
+            careers: BTreeMap::new(),
         };
         for (label, pool) in [
             ("sw16_sebastian_vettel", Some("swp-sw16_sebastian_vettel")),
@@ -1090,6 +1102,7 @@ mod tests {
             helmets: Vec::new(),
             principals: Vec::new(),
             engines: Vec::new(),
+            careers: BTreeMap::new(),
         }
     }
 

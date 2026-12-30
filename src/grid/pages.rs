@@ -2848,6 +2848,7 @@ fn export(
     let (only, grids) = export_edits(&l.catalog, &app.edits, grid, team);
     let one = Catalog {
         grids,
+        careers: l.catalog.careers.clone(),
         // An exported addon only names the game's own looks presets: an addon's could
         // be missing where it's turned on.
         drivers: l
@@ -3057,6 +3058,7 @@ mod tests {
 
     fn catalog() -> Catalog {
         Catalog {
+            careers: BTreeMap::new(),
             grids: vec![
                 grid("f1_2026", &[("a/m26_1", "russell"), ("a/m26_2", "antonelli")]),
                 grid("f1_2021", &[("b/m21_1", "hamilton"), ("b/m21_2", "bottas")]),
@@ -3469,6 +3471,97 @@ mod tests {
             }
             assert_eq!(grids.len(), 3, "{exported} {team:?}");
         }
+    }
+
+    /// What a Driver Career loads beside each F1 grid: its own F2 list and a reserve.
+    fn loaded_lists(mut cat: Catalog) -> Catalog {
+        let car = |key: &str, driver: &str| Seat {
+            select: key.into(),
+            vehicle: "f2_car".into(),
+            ..seat(key, driver)
+        };
+        cat.careers.insert(
+            "f1_2026".into(),
+            vec![
+                car("list1", "beganovic"),
+                car("list2", "dunne"),
+                car("list3", "browning"),
+                seat("reserve1", "stanek"),
+            ],
+        );
+        cat
+    }
+
+    fn loaded(edits: &Edits, cat: &Catalog, year: &str) -> Vec<(String, String)> {
+        let shown = series::settle(edits, cat).0;
+        let (out, _, warnings) = series::career_moves(&shown, cat);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        cat.careers[year]
+            .iter()
+            .map(|s| (s.key.clone(), driver_in(&out, s).to_owned()))
+            .collect()
+    }
+
+    fn drivers_of(loaded: &[(String, String)]) -> Vec<&str> {
+        loaded.iter().map(|(_, d)| d.as_str()).collect()
+    }
+
+    #[test]
+    fn a_driver_moved_into_f1_leaves_the_f2_list_his_career_loads() {
+        let cat = loaded_lists(careers());
+        let mut edits = Edits::default();
+        pick(&mut edits, &cat, "f1_2026", "haas_26", 1, "beganovic");
+        pick(&mut edits, &cat, "f1_2026", "alpine_26", 1, "dunne");
+        let now = loaded(&edits, &cat, "f1_2026");
+        assert_eq!(drivers_of(&now), ["bearman", "colapinto", "browning", "stanek"]);
+        pick(&mut edits, &cat, "f1_2026", "haas_26", 1, "bearman");
+        pick(&mut edits, &cat, "f1_2026", "alpine_26", 1, "colapinto");
+        let now = loaded(&edits, &cat, "f1_2026");
+        assert_eq!(drivers_of(&now), ["beganovic", "dunne", "browning", "stanek"]);
+    }
+
+    #[test]
+    fn a_grid_with_no_moves_leaves_the_loaded_lists_alone() {
+        let cat = loaded_lists(careers());
+        let (out, changed, warnings) = series::career_moves(&Edits::default(), &cat);
+        assert_eq!(out, Edits::default());
+        assert!(changed.is_empty() && warnings.is_empty());
+    }
+
+    #[test]
+    fn a_stand_in_is_not_taken_from_the_loaded_lists() {
+        let mut cat = loaded_lists(careers());
+        cat.careers
+            .get_mut("f1_2026")
+            .unwrap()
+            .push(seat("reserve2", "bearman"));
+        cat.drivers
+            .insert("herta".into(), driver("herta", "", "herta", 26, None));
+        let mut edits = Edits::default();
+        pick(&mut edits, &cat, "f1_2026", "haas_26", 1, "beganovic");
+        let now = loaded(&edits, &cat, "f1_2026");
+        let took = now[0].1.as_str();
+        assert_ne!(took, "beganovic");
+        assert_eq!(now.iter().filter(|(_, d)| d == took).count(), 1, "{now:?}");
+    }
+
+    #[test]
+    fn a_2025_career_leaves_its_loaded_lists_too() {
+        let mut cat = loaded_lists(careers());
+        let mut old = grid("f1_2025", &[("old1", "ocon"), ("old2", "bearman")]);
+        old.teams[0].label = "haas_25".into();
+        cat.grids.push(old);
+        cat.careers.insert(
+            "f1_2025".into(),
+            vec![Seat {
+                vehicle: "f2_car".into(),
+                ..seat("old_list1", "dunne")
+            }],
+        );
+        let mut edits = Edits::default();
+        pick(&mut edits, &cat, "f1_2025", "haas_25", 1, "dunne");
+        let now = loaded(&edits, &cat, "f1_2025");
+        assert_ne!(now[0].1, "dunne");
     }
 
     #[test]
