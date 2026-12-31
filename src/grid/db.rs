@@ -9,9 +9,22 @@ pub struct Db {
 }
 
 impl Db {
+    /// The game keeps the last record of a key it finds twice, while the records' index
+    /// gives the first, so the first takes the last one's value here.
     pub fn new(gvdb: Gvdb) -> Db {
         gvdb.records.index_keys();
-        Db { gvdb }
+        let again: Vec<Record> = gvdb
+            .records
+            .iter()
+            .enumerate()
+            .filter(|(i, r)| gvdb.records.position(r.key) != Some(*i))
+            .map(|(_, r)| r.clone())
+            .collect();
+        let mut db = Db { gvdb };
+        for r in again {
+            db.put_key(r.key, r.tag, r.value);
+        }
+        db
     }
 
     pub fn record(&self, key: u64) -> Option<&Record> {

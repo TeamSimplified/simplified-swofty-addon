@@ -1047,6 +1047,8 @@ fn helmets(db: &crate::grid::db::Db, drivers: &BTreeMap<String, Driver>) -> Vec<
 
 #[cfg(test)]
 mod tests {
+    use swofty_formats::gvdb::{Gvdb, Record};
+
     use super::*;
 
     #[test]
@@ -1089,6 +1091,116 @@ mod tests {
             .map(|s| s.driver)
             .collect();
         assert_eq!(drivers, ["beganovic", "letourneau"]);
+    }
+
+    /// How the grids read a record before the records had an index of their own: through
+    /// one built here, in which the last record of a key counts.
+    fn last_records(records: &[Record]) -> Vec<Record> {
+        let index: HashMap<u64, usize> = records.iter().enumerate().map(|(i, r)| (r.key, i)).collect();
+        let mut last: Vec<usize> = index.into_values().collect();
+        last.sort_unstable();
+        last.into_iter().map(|i| records[i].clone()).collect()
+    }
+
+    /// A 2026 grid of two teams, a list its career loads beside it and what they name.
+    fn grid_records() -> Vec<Record> {
+        let mut records = Vec::new();
+        let mut put = |path: String, value: &str| records.push(Record::new(&path, 2, value));
+        put(format!("{LISTS}._entrant_list_instancecount_"), "2");
+        for (i, (label, refs, seats)) in [
+            (
+                "f1_2026",
+                "",
+                &[
+                    ("haas_26", "ocon"),
+                    ("haas_26", "bearman"),
+                    ("audi_26", "bortoleto"),
+                ][..],
+            ),
+            ("f1_career_2026", "f1_2026", &[("audi_26", "hulkenberg")][..]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let row = format!("{LISTS}.entrant_list_{i}");
+            put(format!("{row}._metadata_"), label);
+            put(format!("{row}.entrant_list_references"), refs);
+            put(format!("{row}._entrant_instancecount_"), &seats.len().to_string());
+            for (j, (team, driver)) in seats.iter().enumerate() {
+                put(format!("{row}.entrant_{j}._metadata_"), driver);
+                put(format!("{row}.entrant_{j}.team"), team);
+                put(format!("{row}.entrant_{j}.entrant_reference"), driver);
+                put(format!("{row}.entrant_{j}.team_position"), &j.to_string());
+                put(format!("{row}.entrant_{j}.vehicle"), team);
+            }
+        }
+        let drivers = ["ocon", "bearman", "bortoleto", "hulkenberg"];
+        put(format!("{POOL}._entrant_instancecount_"), "4");
+        put(format!("{DRIVERS}._driver_instancecount_"), "4");
+        for (i, driver) in drivers.into_iter().enumerate() {
+            put(format!("{POOL}.entrant_{i}._metadata_"), driver);
+            put(format!("{POOL}.entrant_{i}.driver"), driver);
+            put(format!("{DRIVERS}.driver_{i}._metadata_"), driver);
+            put(format!("{DRIVERS}.driver_{i}.last_name"), driver);
+        }
+        put(format!("{TEAMS}._team_instancecount_"), "2");
+        put(format!("{VEHICLES}._vehicle_instancecount_"), "2");
+        for (i, team) in ["haas_26", "audi_26"].into_iter().enumerate() {
+            put(format!("{TEAMS}.team_{i}._metadata_"), team);
+            put(format!("{TEAMS}.team_{i}.team_boss"), &format!("boss_{team}"));
+            put(format!("{VEHICLES}.vehicle_{i}._metadata_"), team);
+            put(
+                format!("{VEHICLES}.vehicle_{i}.engine"),
+                &format!("engine_{team}"),
+            );
+        }
+        records
+    }
+
+    fn shown(records: Vec<Record>) -> String {
+        let world = World {
+            db: Db::new(Gvdb::new(records)),
+            ..crate::grid::ops::tests::bare_world()
+        };
+        let c = catalog(&world);
+        format!(
+            "{:#?}",
+            (
+                &c.grids,
+                &c.drivers,
+                &c.nations,
+                &c.helmets,
+                &c.principals,
+                &c.engines,
+                &c.careers
+            )
+        )
+    }
+
+    #[test]
+    fn the_grids_are_what_an_index_of_the_last_records_gave() {
+        let once = grid_records();
+        let grids = shown(once.clone());
+        assert!(grids.contains("bortoleto") && grids.contains("hulkenberg"));
+        assert_eq!(grids, shown(last_records(&once)));
+
+        // Each of these keys is in the database a second time, one of them a third.
+        let seat = format!("{LISTS}.entrant_list_0.entrant_0");
+        let mut twice = once.clone();
+        twice.insert(
+            0,
+            Record::new(&format!("{TEAMS}.team_1.team_boss"), 2, "first_boss"),
+        );
+        twice.extend([
+            Record::new(&format!("{seat}.team"), 2, "alpine_26"),
+            Record::new(&format!("{seat}.team"), 2, "audi_26"),
+            Record::new(&format!("{TEAMS}.team_0._metadata_"), 2, "haas_26_again"),
+            Record::new(&format!("{LISTS}.entrant_list_1._entrant_instancecount_"), 0, "0"),
+        ]);
+        let grids = shown(twice.clone());
+        assert_ne!(grids, shown(once));
+        assert!(!grids.contains("first_boss") && !grids.contains("alpine_26"));
+        assert_eq!(grids, shown(last_records(&twice)));
     }
 
     #[test]
