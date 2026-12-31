@@ -17,7 +17,7 @@ use swofty_addon::ops::{DbOp, DbOps, ErpOp, apply_db_ops};
 use swofty_addon_simplified::library::{FILES, Library, Package};
 use swofty_addon_simplified::package::{self, Class, DATABASE};
 use swofty_addon_simplified::{convert, merge, texarray, track};
-use swofty_core::erpbuild::ErpBuild;
+use swofty_core::games::f1_25::erp::ErpBuild;
 use swofty_formats::erp::{ErpFile, Resource};
 use swofty_formats::gvdb::Gvdb;
 use swofty_formats::lng::Lng;
@@ -43,7 +43,7 @@ struct Stock {
     baseline: HashMap<String, String>,
     lang: PathBuf,
     key: String,
-    depots: Option<swofty_core::stock::Depots>,
+    depots: Option<swofty_core::game_folder::stock::Depots>,
     verified: Mutex<HashMap<String, bool>>,
     homes: Mutex<Option<HashMap<String, Vec<String>>>>,
 }
@@ -74,14 +74,14 @@ impl Stock {
             .find(|p| p.join("steamapps").is_dir())
             .map(Path::to_path_buf)
             .unwrap_or_default();
-        let install = swofty_core::steam::GameInstall {
+        let install = swofty_core::platform::steam::GameInstall {
             steam_root: home().join(".local/share/Steam"),
             library,
             dir: game.clone(),
             build_id: None,
             compatdata: None,
         };
-        let depots = match swofty_core::stock::Depots::load(&install) {
+        let depots = match swofty_core::game_folder::stock::Depots::load(&install) {
             Ok(d) => Some(d),
             Err(e) => {
                 eprintln!("warning: game files are not checked against Steam's manifests: {e}");
@@ -111,7 +111,7 @@ impl Stock {
         let ok = match depots.get(rel) {
             Some(e) => {
                 std::fs::metadata(path).is_ok_and(|m| m.len() == e.size)
-                    && swofty_core::stock::sha1_file(path).is_ok_and(|s| s == e.sha1)
+                    && swofty_core::game_folder::stock::sha1_file(path).is_ok_and(|s| s == e.sha1)
             }
             None => true,
         };
@@ -176,7 +176,7 @@ impl GameFiles for Stock {
     }
 
     fn exe_version(&self) -> Option<String> {
-        swofty_core::exe_version::read(&self.game.join("F1_25.exe"))
+        swofty_core::game_folder::exe_version::read(&self.game.join("F1_25.exe"))
     }
 
     fn is_stock(&self, rel: &str) -> bool {
@@ -470,7 +470,7 @@ fn same_resource(a: &Resource, b: &Resource) -> R<bool> {
         .fragments
         .iter()
         .zip(&b.fragments)
-        .all(|(x, y)| x.compression == y.compression && x.raw == y.raw);
+        .all(|(x, y)| x.compression == y.compression && x.raw() == y.raw());
     Ok(raw_same || data(a)? == data(b)?)
 }
 

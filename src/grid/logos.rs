@@ -412,7 +412,9 @@ fn patched_lists(
             continue;
         }
         // An edit copying from another archive isn't one the lists need.
-        if let Err(e) = swofty_core::pkgedit::apply_edits(&mut pkg.root, edits, &|_| None) {
+        if let Err(e) =
+            swofty_core::games::f1_25::content::pkg_edit::apply_edits(&mut pkg.root, edits, &|_| None)
+        {
             notes.push(format!(
                 "{}: its UI database edits don't all apply here: {e}",
                 ch.addon
@@ -816,7 +818,8 @@ fn write_archive(template: &Path, resources: Vec<Resource>, out: &Path) -> Resul
     if let Some(dir) = out.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(out, erp.to_bytes()).map_err(|e| format!("{}: {e}", out.display()))
+    let bytes = erp.to_bytes().map_err(|e| format!("{}: {e}", out.display()))?;
+    std::fs::write(out, bytes).map_err(|e| format!("{}: {e}", out.display()))
 }
 
 /// Writes the archives the placements need under `root` and returns the ops that
@@ -1011,15 +1014,7 @@ mod tests {
     const VFX: &str = "2025_asset_groups/vfx_package/common.erp";
 
     fn fragment(data: Vec<u8>) -> Fragment {
-        Fragment {
-            name: *b"temp",
-            offset: 0,
-            size: data.len() as u64,
-            flags: 0x10,
-            compression: STORED,
-            packed: data.len() as u64,
-            raw: data,
-        }
+        Fragment::new(*b"temp", data.len() as u64, 0x10, STORED, data)
     }
 
     fn surface(marks: &[u8]) -> Resource {
@@ -1072,7 +1067,7 @@ mod tests {
             version: 4,
             resources: vec![stock.resource.clone()],
         };
-        std::fs::write(&template, erp.to_bytes()).unwrap();
+        std::fs::write(&template, erp.to_bytes().unwrap()).unwrap();
         let mut modded = state(&[0, 0x51, 2, 3]);
         modded.owners.insert(1, "team.mod".to_owned());
         let targets = BTreeMap::from([

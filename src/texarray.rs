@@ -270,7 +270,10 @@ pub fn build(game: &dyn GameFiles, carried: &[Carried], out: &Path) -> Result<Bu
         std::fs::create_dir_all(dir).map_err(io_err(dir))?;
     }
     let tmp = out.with_extension("erp.tmp");
-    std::fs::write(&tmp, erp.to_bytes()).map_err(io_err(&tmp))?;
+    let bytes = erp
+        .to_bytes()
+        .map_err(|e| err(format!("{}: {e}", out.display())))?;
+    std::fs::write(&tmp, bytes).map_err(io_err(&tmp))?;
     std::fs::rename(&tmp, out).map_err(io_err(out))?;
     Ok(built)
 }
@@ -313,15 +316,7 @@ mod tests {
     }
 
     fn fragment(data: Vec<u8>) -> Fragment {
-        Fragment {
-            name: *b"temp",
-            offset: 0,
-            size: data.len() as u64,
-            flags: 0x10,
-            compression: 0,
-            packed: data.len() as u64,
-            raw: data,
-        }
+        Fragment::new(*b"temp", data.len() as u64, 0x10, 0, data)
     }
 
     fn resource(name: &str, fragments: Vec<Vec<u8>>) -> Resource {
@@ -360,7 +355,7 @@ mod tests {
             resources,
         };
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, erp.to_bytes()).unwrap();
+        std::fs::write(path, erp.to_bytes().unwrap()).unwrap();
     }
 
     fn slices_of(path: &Path) -> Vec<Vec<u8>> {

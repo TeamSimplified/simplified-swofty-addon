@@ -210,7 +210,7 @@ fn layout_same(s: &Resource, r: &Resource) -> bool {
 // Mod tools rewrite a resource and keep the game's digest in the index, so a
 // digest only counts when the layout matches too.
 fn same(stock: &ErpFile, s: &Resource, ours: &ErpFile, r: &Resource) -> swofty_formats::Result<bool> {
-    let packed = |x: &Resource| x.fragments.iter().map(|f| f.packed).collect::<Vec<_>>();
+    let packed = |x: &Resource| x.fragments.iter().map(|f| f.packed()).collect::<Vec<_>>();
     if !layout_same(s, r) || packed(s) != packed(r) {
         return Ok(false);
     }
@@ -415,15 +415,7 @@ mod tests {
 
     fn texture(name: &str, pixels: &[u8], hash: [u8; 16]) -> Resource {
         use swofty_formats::erp::Fragment;
-        let frag = |data: &[u8]| Fragment {
-            name: *b"temp",
-            offset: 0,
-            size: data.len() as u64,
-            flags: 0x10,
-            compression: 0,
-            packed: data.len() as u64,
-            raw: data.to_vec(),
-        };
+        let frag = |data: &[u8]| Fragment::new(*b"temp", data.len() as u64, 0x10, 0, data.to_vec());
         let mut kind = [0u8; 16];
         kind[..13].copy_from_slice(b"GfxSurfaceRes");
         Resource {
@@ -445,7 +437,7 @@ mod tests {
             version: 3,
             resources,
         };
-        write(path, &erp.to_bytes());
+        write(path, &erp.to_bytes().unwrap());
     }
 
     #[test]
@@ -539,8 +531,8 @@ mod tests {
     fn text_a_mod_fills_in_from_the_game_is_a_default() {
         let root = std::env::temp_dir().join(format!("simplified-defaults-{}", std::process::id()));
         let (stock, ours) = (root.join("game"), root.join("files"));
-        let db = |records: &[(&str, &str)]| Gvdb {
-            records: records.iter().map(|(k, v)| Record::new(k, 2, *v)).collect(),
+        let db = |records: &[(&str, &str)]| {
+            Gvdb::new(records.iter().map(|(k, v)| Record::new(k, 2, *v)).collect())
         };
         write(
             &stock.join(package::DATABASE),
@@ -657,8 +649,8 @@ mod tests {
     fn diffs_records_and_text_and_keeps_removals_whatever_the_version() {
         let root = std::env::temp_dir().join(format!("simplified-diff-{}", std::process::id()));
         let (stock, ours) = (root.join("game"), root.join("files"));
-        let db = |records: &[(&str, &str)]| Gvdb {
-            records: records.iter().map(|(k, v)| Record::new(k, 2, *v)).collect(),
+        let db = |records: &[(&str, &str)]| {
+            Gvdb::new(records.iter().map(|(k, v)| Record::new(k, 2, *v)).collect())
         };
         write(
             &stock.join(package::DATABASE),

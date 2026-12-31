@@ -759,7 +759,7 @@ pub fn export(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -831,9 +831,9 @@ mod tests {
         assert_eq!(out.ops[0]["value"], "career_f2_meinders");
     }
 
-    fn bare_world() -> World {
+    pub(crate) fn bare_world() -> World {
         World {
-            db: crate::grid::db::Db::new(swofty_formats::gvdb::Gvdb { records: Vec::new() }),
+            db: crate::grid::db::Db::new(swofty_formats::gvdb::Gvdb::default()),
             lang: HashMap::new(),
             stock_lists: HashSet::new(),
             stock_looks: HashSet::new(),

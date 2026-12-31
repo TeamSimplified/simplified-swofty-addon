@@ -177,22 +177,11 @@ fn lng(pairs: &[(&str, &str)]) -> Vec<u8> {
 }
 
 fn db(records: &[(&str, u8, &str)]) -> Vec<u8> {
-    Gvdb {
-        records: records.iter().map(|(k, t, v)| Record::new(k, *t, *v)).collect(),
-    }
-    .to_bytes()
+    Gvdb::new(records.iter().map(|(k, t, v)| Record::new(k, *t, *v)).collect()).to_bytes()
 }
 
 fn fragment(data: &[u8]) -> Fragment {
-    Fragment {
-        name: *b"temp",
-        offset: 0,
-        size: data.len() as u64,
-        flags: 0x10,
-        compression: 0,
-        packed: data.len() as u64,
-        raw: data.to_vec(),
-    }
+    Fragment::new(*b"temp", data.len() as u64, 0x10, 0, data.to_vec())
 }
 
 fn resource(name: &str, kind: &str, fragments: &[&[u8]]) -> Resource {
@@ -228,6 +217,7 @@ fn archive(resources: Vec<Resource>) -> Vec<u8> {
         resources,
     }
     .to_bytes()
+    .unwrap()
 }
 
 fn addon_ops(dir: &Path) -> (AddonManifest, Vec<AssetOp>) {
@@ -256,7 +246,7 @@ fn res(r: &Resource) -> Res {
     let fragments = r
         .fragments
         .iter()
-        .map(|f| (f.name(), f.flags, f.compression, f.raw.clone()))
+        .map(|f| (f.name(), f.flags, f.compression, f.raw().unwrap().to_vec()))
         .collect();
     (r.kind.to_vec(), r.unk.clone(), fragments, r.hash)
 }
@@ -1058,7 +1048,7 @@ fn a_mod_of_a_real_archive_round_trips_through_an_overlay_on_it() {
     copy.name = "eaid://ui_package/swofty/convert_test.tif".into();
     erp.resources.push(copy);
     let removed = erp.resources.remove(erp.resources.len() - 2).name;
-    let p = case.import(&[(rel, erp.to_bytes())], &serps("Steering Screen", "1"));
+    let p = case.import(&[(rel, erp.to_bytes().unwrap())], &serps("Steering Screen", "1"));
     let game: &dyn GameFiles = &case.game;
     let (c, out) = case.convert(&p, Some(game));
     let (_, got) = check(&case, &p, &out, None);
@@ -1111,7 +1101,10 @@ fn a_real_team_logo_array_merges_one_slice_into_the_game_s() {
     ours.set_fragment(1, &pixels).unwrap();
     let mut carrier = Erp::parse(&std::fs::read(game_dir.join(UI_TEXTURE)).unwrap()).unwrap();
     carrier.resources.push(ours);
-    let p = case.import(&[(UI_TEXTURE, carrier.to_bytes())], &serps("Real Logos", "1"));
+    let p = case.import(
+        &[(UI_TEXTURE, carrier.to_bytes().unwrap())],
+        &serps("Real Logos", "1"),
+    );
     let game: &dyn GameFiles = &case.game;
     let (c, out) = case.convert(&p, Some(game));
     let (_, got) = check(&case, &p, &out, None);

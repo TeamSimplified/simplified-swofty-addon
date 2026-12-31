@@ -1062,14 +1062,15 @@ fn write_overlay(resources: &[(PathBuf, String)], to: &Path) -> Result<usize> {
             .erp
             .find(uri)
             .map_err(|e| err(format!("{}: {e}", path.display())))?;
-        spans.extend(
-            r.fragments
-                .iter()
-                .map(|f| (path.as_path(), file.data_off + f.offset, f.packed)),
-        );
+        for f in &r.fragments {
+            let packed = f.packed().expect("read from an archive");
+            spans.push((path.as_path(), file.data_off + f.offset, packed));
+        }
         erp.resources.push(r.clone());
     }
-    let head = erp.to_bytes();
+    let head = erp
+        .to_bytes()
+        .map_err(|e| err(format!("{}: {e}", to.display())))?;
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir).map_err(io_err(dir))?;
     }

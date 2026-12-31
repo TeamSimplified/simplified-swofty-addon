@@ -18,9 +18,9 @@ serde_json = "1"
 semver = "1"
 sevenz-rust2 = { version = "0.23", default-features = false, features = ["bzip2", "deflate", "ppmd"] }
 sha2 = "0.11"
-swofty-core = { git = "https://github.com/Swofty-Developments/SwoftyLauncher", rev = "ef27d827864f2618a0d00513664d65354772446f" }
-swofty-addon = { git = "https://github.com/Swofty-Developments/SwoftyLauncher", rev = "ef27d827864f2618a0d00513664d65354772446f" }
-swofty-formats = { git = "https://github.com/Swofty-Developments/SwoftyLauncher", rev = "ef27d827864f2618a0d00513664d65354772446f" }
+swofty-core = { git = "https://github.com/Swofty-Developments/SwoftyLauncher", rev = "14a44368aa87e79aafeb64bcbe9d07b4c3087d80" }
+swofty-addon = { git = "https://github.com/Swofty-Developments/SwoftyLauncher", rev = "14a44368aa87e79aafeb64bcbe9d07b4c3087d80" }
+swofty-formats = { git = "https://github.com/Swofty-Developments/SwoftyLauncher", rev = "14a44368aa87e79aafeb64bcbe9d07b4c3087d80" }
 zip = { version = "9", default-features = false, features = ["bzip2", "deflate", "deflate64", "lzma", "ppmd", "xz", "zstd"] }
 rars = { version = "=0.10.0", default-features = false }
 
