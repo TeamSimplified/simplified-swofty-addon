@@ -1083,7 +1083,7 @@ mod tests {
             }
             lists.insert(label.to_owned(), row.clone());
         }
-        let db = Db::new(swofty_formats::gvdb::Gvdb { records });
+        let db = Db::new(swofty_formats::gvdb::Gvdb::new(records));
         let drivers: Vec<String> = career_seats(&db, &lists, &HashMap::new(), "f1_2026")
             .into_iter()
             .map(|s| s.driver)

@@ -833,7 +833,7 @@ mod tests {
 
     fn bare_world() -> World {
         World {
-            db: crate::grid::db::Db::new(swofty_formats::gvdb::Gvdb { records: Vec::new() }),
+            db: crate::grid::db::Db::new(swofty_formats::gvdb::Gvdb::default()),
             lang: HashMap::new(),
             stock_lists: HashSet::new(),
             stock_looks: HashSet::new(),

@@ -1,58 +1,35 @@
-use std::collections::HashMap;
-
-use swofty_formats::gvdb::Gvdb;
+use swofty_formats::gvdb::{Gvdb, Record};
 use swofty_formats::hash::fnv1a64;
 
-/// The game database with its records indexed by key: the formats crate looks a
-/// key up by walking every record, and a grid reads thousands of them.
+/// The game database, as the grids read its tables. Its records keep their own index by
+/// key, which adding a record and changing one's value leave standing, so the addons'
+/// operations and the thousands of reads between them share one.
 pub struct Db {
     pub gvdb: Gvdb,
-    index: HashMap<u64, usize>,
 }
 
 impl Db {
     pub fn new(gvdb: Gvdb) -> Db {
-        let index = gvdb.records.iter().enumerate().map(|(i, r)| (r.key, i)).collect();
-        Db { gvdb, index }
+        gvdb.records.index_keys();
+        Db { gvdb }
     }
 
-    pub fn reindex(&mut self) {
-        self.index = self
-            .gvdb
-            .records
-            .iter()
-            .enumerate()
-            .map(|(i, r)| (r.key, i))
-            .collect();
-    }
-
-    pub fn record(&self, key: u64) -> Option<&swofty_formats::gvdb::Record> {
-        self.index.get(&key).map(|&i| &self.gvdb.records[i])
-    }
-
-    pub fn has_key(&self, key: u64) -> bool {
-        self.index.contains_key(&key)
+    pub fn record(&self, key: u64) -> Option<&Record> {
+        self.gvdb.get_key(key)
     }
 
     pub fn put_key(&mut self, key: u64, tag: u8, value: Vec<u8>) {
-        match self.index.get(&key) {
-            Some(&i) => {
-                let r = &mut self.gvdb.records[i];
-                r.tag = tag;
-                r.value = value;
+        match self.gvdb.records.value_mut(key) {
+            Some((was, old)) => {
+                *was = tag;
+                *old = value;
             }
-            None => {
-                self.index.insert(key, self.gvdb.records.len());
-                self.gvdb
-                    .records
-                    .push(swofty_formats::gvdb::Record { key, tag, value });
-            }
+            None => self.gvdb.records.push(Record { key, tag, value }),
         }
     }
 
     pub fn text(&self, path: &str) -> Option<String> {
-        let i = *self.index.get(&fnv1a64(path))?;
-        Some(self.gvdb.records[i].text().into_owned())
+        self.record(fnv1a64(path)).map(|r| r.text().into_owned())
     }
 
     pub fn field(&self, row: &str, name: &str) -> String {

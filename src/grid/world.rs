@@ -13,9 +13,9 @@ use serde_json::Value;
 use swofty_addon::asset::{AssetOp, FileOp, LangOp, OpFile, Root, Source};
 use swofty_addon::manifest::{AddonManifest, Operations};
 use swofty_addon::ops::{DbOp, DbOps, DbReport, ErpOp, apply_db_ops_lenient};
+use swofty_core::addons::settings::{OnAddons, render_ops};
+use swofty_core::games::f1_25::game_db::row_keys::{Names, RowKeys};
 use swofty_core::profile::Profile;
-use swofty_core::rowkeys::{Names, RowKeys};
-use swofty_core::settings::{OnAddons, render_ops};
 use swofty_formats::gvdb::Gvdb;
 use swofty_formats::hash::fnv1a64;
 use swofty_formats::lng::Lng;
@@ -662,7 +662,6 @@ fn add_registry_teams(
             failed.len()
         ));
     }
-    db.reindex();
     out
 }
 
@@ -1237,7 +1236,7 @@ pub fn load(inputs: &Inputs) -> Result<World, String> {
     };
     // The rows the launcher's core adds before any addon, such as the swofty_f1
     // modes Classic Seasons appends its grids to.
-    let core = swofty_core::builtin::core_db_ops();
+    let core = swofty_core::addons::builtin::core_db_ops();
     let core = DbOps {
         schema_version: core.schema_version,
         fields: core.fields,
@@ -1253,7 +1252,6 @@ pub fn load(inputs: &Inputs) -> Result<World, String> {
             .collect(),
     };
     apply_db_ops_lenient(&mut db.gvdb, &core, &names, &mut DbReport::default());
-    db.reindex();
     let mut heads = inputs.game_dir.as_deref().map(heads_in_game).unwrap_or_default();
     let mut head_origin: HashMap<String, String> = HashMap::new();
     for (head, addon) in &inputs.profile_heads {
@@ -1315,7 +1313,6 @@ pub fn load(inputs: &Inputs) -> Result<World, String> {
                     failed[0].1
                 ));
             }
-            db.reindex();
             // Only rows that were there before count: the teams and seats an addon
             // adds, such as a Classic Seasons year, are its own, not changes.
             let now = team_values(&db);
@@ -1471,9 +1468,6 @@ pub fn load(inputs: &Inputs) -> Result<World, String> {
         ));
         let before = driver_labels(&db);
         let grown = grow_from_build(&mut db, &edits, file.as_ref(), &heads, &mut notes);
-        if grown.added > 0 {
-            db.reindex();
-        }
         let after = driver_labels(&db);
         build_drivers = after.difference(&before).cloned().collect();
         build_drivers.extend(drivers_from_build(&mut db, &edits, stock_drivers.len()));
@@ -1785,15 +1779,11 @@ mod tests {
     }
 
     fn two_driver_db() -> Db {
-        let mut db = Db::new(Gvdb {
-            records: vec![
-                swofty_formats::gvdb::Record::new("entrants.drivers._driver_instancecount_", 0, "2"),
-                swofty_formats::gvdb::Record::new("entrants.drivers.driver_0._metadata_", 2, "stock_a"),
-                swofty_formats::gvdb::Record::new("entrants.drivers.driver_1._metadata_", 2, "stock_b"),
-            ],
-        });
-        db.reindex();
-        db
+        Db::new(Gvdb::new(vec![
+            swofty_formats::gvdb::Record::new("entrants.drivers._driver_instancecount_", 0, "2"),
+            swofty_formats::gvdb::Record::new("entrants.drivers.driver_0._metadata_", 2, "stock_a"),
+            swofty_formats::gvdb::Record::new("entrants.drivers.driver_1._metadata_", 2, "stock_b"),
+        ]))
     }
 
     #[test]
@@ -1810,7 +1800,6 @@ mod tests {
         );
         let heads = HashSet::from(["esteban_gutierrez".to_owned(), "stock_a".to_owned()]);
         let grown = grow_from_build(&mut db, &edits, None, &heads, &mut Vec::new());
-        db.reindex();
         assert_eq!(db.count("entrants.drivers", "driver"), 3);
         assert_eq!(grown.drivers_built, 6);
         assert_eq!(grown.drivers_listed, 4);
@@ -1851,7 +1840,6 @@ mod tests {
         );
         let heads = HashSet::from(["esteban_gutierrez".to_owned()]);
         let grown = grow_from_build(&mut db, &BuildEdits::new(), Some(&file), &heads, &mut Vec::new());
-        db.reindex();
         assert_eq!(
             grown.drivers_added,
             HashSet::from(["esteban_gutierrez".to_owned()])
